@@ -1,5 +1,5 @@
 node_modules
 dist
 slides/.trash
-*.pdf
+/fogya-tech-deck.pdf
 .claude
