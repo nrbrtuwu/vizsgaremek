@@ -47,10 +47,10 @@ Open http://127.0.0.1:5173/editor while `npm run dev` is running. It works like 
 | Select something | Click it |
 | Change text | Double-click it and type. `Enter` or `Esc` finishes, `Shift+Enter` makes a new line |
 | Bold / serif italic while typing | `Ctrl+B` / `Ctrl+I` |
-| Bullet or numbered list | Start a text box with `- ` or `1. ` while typing, or press **•** / **1.** in the Text group (`Ctrl+Shift+8` / `Ctrl+Shift+7`). In a list, `Enter` adds the next item and `Enter` on an empty item ends the list. Pressing the same button again turns it back into plain lines |
+| Bullet or numbered list | Start a text box with `- ` or `1. ` while typing, or press **Bullets** / **Numbers** in the Text group (`Ctrl+Shift+8` / `Ctrl+Shift+7`). In a list, `Enter` adds the next item and `Enter` on an empty item ends the list. Pressing the same button again turns it back into plain lines |
 | Move | Drag. Arrow keys move 1 px, with `Shift` 10 px. `Shift` while dragging keeps one direction |
 | Resize | Drag a handle. Text that belongs to a layout has side handles for its width; free boxes resize freely (see below) |
-| Snap while moving or resizing | **Snap on / off** in the top bar. Hold `Alt` to switch it off for one drag |
+| Snap while moving or resizing | **Snap** (the magnet) in the top bar, filled while it is on. Hold `Alt` to switch it off for one drag |
 | Add a text box, heading, rectangle, code block | **Insert** group in the top bar |
 | Add an image | **Image** in the top bar: pick one from `assets/` or upload from the computer. Or drop an image file onto the slide |
 | Add a PDF | **PDF** in the top bar, the same way. Or drop a PDF file onto the slide |
@@ -59,17 +59,18 @@ Open http://127.0.0.1:5173/editor while `npm run dev` is running. It works like 
 | Duplicate / delete the selection | `Ctrl+D` / `Delete` |
 | Select the group around an element | `Esc`, or **Select group** on the right |
 
-**Top bar.** The tools are grouped like a ribbon, with the group name under each:
+**Top bar.** The tools are grouped like a ribbon, with the group name under each. Icon buttons show their name and shortcut when you point at them:
 
 | Group | What is in it |
 | --- | --- |
-| Insert | Text, Heading, Image, Rectangle, Code |
-| Text | Font, size and alignment of the selected text |
+| Insert | Text, Heading, Image, PDF, Rectangle, Code |
+| Text | Font, size, bullets / numbers and alignment of the selected text |
 | Arrange | To front, To back, Snap |
-| Edit | Undo, Redo, Copy, Paste, Delete |
-| Transition | How the current slide appears |
+| Edit | Undo, Redo, Revert slide, Copy, Paste, Delete |
 
-Controls that do not apply to the selection are greyed out.
+Controls that do not apply to the selection are greyed out. The slide's transition is on the Design tab when nothing is selected.
+
+**Undo and Revert.** Every slide keeps its own undo history while the editor is open, so going to another slide and back does not lose it. **Revert slide** puts the slide back the way it was when you first opened it in this session; `Ctrl+Z` takes the revert back.
 
 **Copy and paste.** Copy an element, open another slide in the list, paste. The copy is exact:
 
@@ -84,7 +85,7 @@ Two things cannot travel: decorations drawn by a layout itself (the square marke
 
 **Fonts.** The Font menu has the three fogya.tech fonts and a set of well-known Google fonts, all bundled, so they work offline: Montserrat (with **Montserrat SemiBold** as its own entry), Roboto, Open Sans, Lato, Poppins, Raleway, Nunito, Source Sans 3, Oswald, Bebas Neue, Playfair Display, Merriweather, Roboto Mono, JetBrains Mono. To add another: `npm install @fontsource/<name>`, import its CSS in `src/styles/fonts.css`, add a line in `src/editor/fonts.js`.
 
-**Design tab (right).** Shows the properties of what is selected: position and size, font, size, weight, alignment, colour, fill, animation preset and delay. With nothing selected it shows the slide's own settings: transition, darkness of the background, a full-screen image, and speaker notes.
+**Design tab (right).** Shows the properties of what is selected: position and size, weight, colour, fill, animation preset and delay. Font, size, alignment and lists are in the top bar, so each setting has one place. **Play animations** plays the slide's element animations right there on the slide. Morph and Click to enlarge are folded; they open by themselves when they are in use, and stay the way you leave them. With nothing selected it shows the slide's own settings: transition (with **Play this slide** to see it), darkness of the background, a full-screen image, and speaker notes.
 
 **Free boxes and layout elements.** Things you add are free boxes: placed by X, Y and width on the 1920x1080 stage, with resize handles, and they can overlap (**To front** / **To back**). Things that came with a layout (the title of a two-column slide, for example) stay in their layout: dragging nudges them, and the side handles (or the Width field) make them narrower or wider, so the text wraps where you want. **Reset** gives back the layout's own position and width. Press **Free from layout** to turn one into a free box you can put and size anywhere.
 
@@ -92,7 +93,19 @@ Two things cannot travel: decorations drawn by a layout itself (the square marke
 
 **Code tab (right).** The slide file as text, in sync with the slide in both directions. Use it for what the canvas cannot do, such as tables, code blocks and lists.
 
-**Slide list (left).** Add a blank slide, duplicate (D), delete (X) and reorder (arrows, or drag a row). To start from one of the layouts, duplicate its slide. Reordering renames the number prefixes for you. Delete moves the file to `slides/.trash/`.
+**Slide list (left).** Add a blank slide, duplicate (the copy icon), delete (the bin icon) and reorder (the arrows, or drag a row). To start from one of the layouts, duplicate its slide. Reordering renames the number prefixes for you. Delete moves the file to `slides/.trash/`.
+
+**Sub-slides.** A slide can have slides inside it. Each one is a small window on its slide: a live, scaled-down copy that is always visible there. In the talk the next click zooms into the first window until that sub-slide fills the screen, the next click moves on to the next sub-slide, and after the last one the next click zooms back out to the whole slide. Only then does the click after that go to the next slide. Going back walks the same way in reverse. Use them to go deeper into one part of a slide, for example one window per network on "Hálózatok".
+
+- **Add sub-slide** (below the list) puts a new sub-slide after the selected slide, and its window on that slide. What you type in the name field becomes its heading.
+- The window is a box on the slide: select it there to move or resize it (it keeps the 16:9 shape). **Edit this sub-slide** on the right opens the sub-slide itself.
+- The indent button on a row makes that slide a sub-slide of the slide above it; on a sub-slide, the outdent button makes it a slide of its own again. Windows are added and taken away for you.
+- Sub-slides sit indented under their slide. The arrows move a slide together with its sub-slides; a sub-slide moves one row at a time, and past the edge of its slide it joins the neighbouring one. Dragging works the same way.
+- Deleting a slide keeps its sub-slides: the first one takes its place.
+- Sub-slides are numbered straight through like any slide, in the list and in the corner of the deck: slide 9 with two sub-slides is followed by 10 and 11, then 12 for the slide after.
+- In the deck: 9, its sub-slides 10 and 11, back out to the whole of 9, then 12. A click on a window also zooms into it.
+
+On disk a sub-slide is a normal slide file with a dot in its number: `05.1-datacenter.html` is the first sub-slide of `05-...`. Its window is one line in its slide's file, `<figure class="box sub-window" data-sub="datacenter" style="left: 1312px; top: 112px; width: 480px"></figure>`, where `data-sub` is the sub-slide's file name without number and `.html`.
 
 **Markdown slides** are edited in the Code tab. **Convert to HTML** on the Design tab turns one into a normal slide.
 
@@ -166,12 +179,14 @@ Default for all slides: `--slide-transition`. One slide can override it:
 
 Names: `rise`, `drift`, `wipe`, `cut`, `morph` (defined in `animations.css`, morph is explained below) and `none`, `fade`, `slide`, `convex`, `concave`, `zoom` (built into reveal.js).
 
+The zoom into a sub-slide's window is in section 2b of `animations.css`: its speed is `--sub-duration`, its easing `--sub-ease`.
+
 ### Morph
 
 Morph works like the PowerPoint transition of the same name.
 
 1. Make the first slide.
-2. Duplicate it (D in the editor's slide list).
+2. Duplicate it (the copy icon in the editor's slide list).
 3. On the copy, move, resize, recolour or retype things. Add or delete what you like.
 4. Set the copy's transition to **morph** (editor: click an empty spot, Transition), or write `data-transition="morph"` on its `<section>`.
 
@@ -192,7 +207,7 @@ To morph two different objects into each other (PowerPoint's `!!name` trick), gi
 
 Timing is in `animations.css`: `--morph-duration`, `--morph-ease`, `--morph-fade`. One slide can differ with `data-auto-animate-duration="1.4"` (seconds) on its `<section>`. An object that morphs skips its own preset animation; objects that fade in still play theirs.
 
-Morph does not play inside the editor. Press **Present** to see it. With "reduce motion" on, a morph slide simply appears.
+Morph does not play inside the editor (it needs the slide before). Press **Present** to see it. With "reduce motion" on, a morph slide simply appears.
 
 ### Click to enlarge
 

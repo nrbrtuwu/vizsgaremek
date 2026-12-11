@@ -15,8 +15,9 @@ import { html } from '@codemirror/lang-html';
 import { markdown } from '@codemirror/lang-markdown';
 import { HighlightStyle, syntaxHighlighting } from '@codemirror/language';
 import { tags as t } from '@lezer/highlight';
-import { isMarkdown, toSectionHtml } from '../../plugins/slide-format.js';
+import { isMarkdown, isSubSlide, slideNumbers, stripPrefix, toSectionHtml } from '../../plugins/slide-format.js';
 import { FONTS, fontKeyFor, fontStyles } from './fonts.js';
+import { fillIcons, icon } from './icons.js';
 import './editor.css';
 
 const $ = (id) => document.getElementById(id);
@@ -24,6 +25,8 @@ const listEl = $('list');
 const statusEl = $('status');
 const frame = $('stage');
 const inspector = $('inspector');
+
+fillIcons();
 
 const state = {
   files: [],
@@ -69,11 +72,22 @@ function setStatus(text, kind = '') {
   statusEl.className = `status ${kind}`;
 }
 
+// What went wrong, in words that say what to do next.
+function explain(error) {
+  const message = String(error?.message || error);
+  if (error instanceof TypeError || /fetch|network/i.test(message))
+    return 'The editor server is not answering. Is npm run dev still running? Start it, then press Ctrl+S.';
+  if (/No such slide/.test(message)) return 'This slide file is gone: it was renamed or deleted. Pick the slide again in the list.';
+  if (/out of date/.test(message)) return 'The slide list is out of date. Reload the page (F5).';
+  if (/^Only png/.test(message)) return 'That file cannot be used. Use a png, jpg, gif, webp, avif or svg image, or a pdf.';
+  return `Something went wrong (${message}). Try again, and reload the page if it keeps happening.`;
+}
+
 async function guard(action) {
   try {
     return await action();
   } catch (error) {
-    setStatus(error.message, 'is-error');
+    setStatus(explain(error), 'is-error');
     console.error(error);
   }
 }
@@ -217,9 +231,11 @@ function attachStage() {
   if (!next || next === stage) return;
   stage = next;
   stage.setSnap(snapOn);
+  updateTitlesSoon(0);
 
   stage.on('change', (text) => {
     if (text == null) return;
+    updateTitlesSoon();
     state.text = text;
     if (state.tab === 'code') showCode(text);
     scheduleSave();
@@ -233,6 +249,7 @@ function attachStage() {
     slideInfo = slide;
     $('undo').disabled = !history.undo;
     $('redo').disabled = !history.redo;
+    $('revert').disabled = !history.revert;
     // A code-only slide has neither: rebuild, so no field reads missing values.
     renderInspector(!sameTarget || (!info && !slide));
   });
@@ -270,8 +287,32 @@ window.addEventListener('message', (event) => {
 
 // ---- Inspector ------------------------------------------------------------
 
-const PRESETS = ['', 'fade-up', 'fade-down', 'slide-in', 'slide-in-right', 'scale', 'fade', 'wipe', 'wipe-rise'];
-const TRANSITIONS = ['', 'morph', 'rise', 'drift', 'wipe', 'cut', 'fade', 'slide', 'zoom', 'none'];
+// [value written to the file, name in the menu, what it does]
+const PRESETS = [
+  ['', 'None', 'Already there when the slide appears.'],
+  ['fade-up', 'Fade up', 'Fades in while moving up.'],
+  ['fade-down', 'Fade down', 'Fades in while moving down.'],
+  ['slide-in', 'Slide in from the left', 'Comes in from the left.'],
+  ['slide-in-right', 'Slide in from the right', 'Comes in from the right.'],
+  ['scale', 'Grow', 'Fades in while growing slightly.'],
+  ['fade', 'Fade', 'Fades in without moving.'],
+  ['wipe', 'Wipe', 'Uncovered from left to right by a hard edge.'],
+  ['wipe-rise', 'Wipe and rise', 'Uncovered by a hard edge while coming up from below.'],
+];
+const TRANSITIONS = [
+  ['', 'Deck default (Rise)', 'Fades in while coming up from below, like every slide that has no transition of its own.'],
+  ['morph', 'Morph', 'Everything that is also on the slide before glides to its new place, size and colour. The rest fades. Easiest way: duplicate a slide, change the copy, set Morph on the copy.'],
+  ['rise', 'Rise', 'Fades in while coming up from below.'],
+  ['drift', 'Drift', 'Fades in while moving in sideways.'],
+  ['wipe', 'Wipe', 'Uncovered from the left by a hard edge.'],
+  ['cut', 'Cut', 'Appears at once. Only the background moves.'],
+  ['fade', 'Fade', 'Fades in without moving.'],
+  ['slide', 'Slide', 'Pushes the slide before out to the side.'],
+  ['zoom', 'Zoom', 'Grows in from the middle.'],
+  ['none', 'None', 'Appears at once.'],
+];
+const describe = (list, value) => (list.find(([v]) => v === (value || '')) || list[0])[2];
+const layoutName = (layout) => (layout ? layout.charAt(0).toUpperCase() + layout.slice(1).replace(/-/g, ' ') : '');
 const ZOOMS = [
   ['grow', 'Grow from its place'],
   ['fade', 'Fade in'],
@@ -367,8 +408,48 @@ function sameColor(a, b) {
 const button = (text, onclick, extra = {}) => h('button', { type: 'button', class: 'btn', onclick, ...extra }, text);
 const group = (title, ...children) => h('section', { class: 'group' }, title && h('p', { class: 'group-title' }, title), children);
 
+// A group that can be folded away. It opens by itself when it matters for
+// this selection; once you open or close it yourself, that choice is kept.
+const foldChoice = new Map();
+function foldGroup(title, openByDefault, ...children) {
+  const details = h('details', { class: 'group group-fold' }, h('summary', { class: 'group-title' }, title), children);
+  details.open = foldChoice.get(title) ?? openByDefault;
+  details.addEventListener('toggle', () => foldChoice.set(title, details.open));
+  return details;
+}
+
+// The index of the slide a sub-slide belongs to.
+function headIndex(index) {
+  let i = index;
+  while (i > 0 && isSubSlide(state.files[i])) i--;
+  return i;
+}
+
+// A sub-slide window on its slide: where it is, and the way into its sub-slide.
+function windowPanels() {
+  const s = () => selection;
+  const head = headIndex(state.files.indexOf(state.current));
+  const file = state.files.slice(head + 1).find((f) => isSubSlide(f) && slug(f) === selection.subWindow);
+  return [
+    group('Selected', h('h2', {}, `Sub-slide window${file ? ` · slide ${state.files.indexOf(file) + 1}` : ''}`)),
+    group(
+      'Position and size',
+      h(
+        'div',
+        { class: 'row' },
+        numberField('X', () => s().geo.x, (x) => stage.setGeometry({ x })),
+        numberField('Y', () => s().geo.y, (y) => stage.setGeometry({ y })),
+        numberField('Width', () => s().geo.w, (w) => stage.setGeometry({ w }), { min: 120 }),
+      ),
+      h('p', {}, 'The window keeps the 16:9 shape of a slide. In the deck it shows the sub-slide live, and the next click (or a click on it) zooms in.'),
+    ),
+    group(null, file ? button('Edit this sub-slide', () => select(file)) : h('p', {}, 'No sub-slide uses this window any more.')),
+  ];
+}
+
 function elementPanels() {
   const s = () => selection;
+  if (selection.subWindow != null) return windowPanels();
   const panels = [];
 
   panels.push(
@@ -396,7 +477,6 @@ function elementPanels() {
           numberField('Width', () => s().geo.w, (w) => stage.setGeometry({ w }), { min: 16 }),
           selection.shape && numberField('Height', () => s().geo.h, (hh) => stage.setGeometry({ h: hh }), { min: 16 }),
         ),
-        h('div', { class: 'row' }, button('To front', () => stage.order('front')), button('To back', () => stage.order('back'))),
       ),
     );
   } else {
@@ -448,8 +528,9 @@ function elementPanels() {
       zoomField.hidden = !s().zoom;
     });
     panels.push(
-      group(
+      foldGroup(
         'Click to enlarge',
+        !!selection.zoom,
         h('label', { class: 'check' }, bind(zoomOn, () => !!s().zoom, 'checked'), 'Enlarge this image when clicked'),
         zoomField,
         h('p', {}, 'Works in the deck, not here. Click the image there to open it, click again or press Esc to close.'),
@@ -464,43 +545,17 @@ function elementPanels() {
   if (selection.code) panels.push(codePanel());
   if (selection.pdf) panels.push(...pdfPanels());
 
+  // Font, size, alignment and lists are in the Text group of the top bar.
   if (!selection.image && !selection.shape && !selection.code && !selection.pdf) {
-    const aligns = ['left', 'center', 'right'].map((value) => {
-      const b = button(value[0].toUpperCase() + value.slice(1), () => stage.setStyle('text-align', value));
-      bindings.push(() => b.classList.toggle('is-on', s().style.textAlign === value));
-      return b;
-    });
     panels.push(
       group(
         'Text',
-        h(
-          'div',
-          { class: 'row' },
-          numberField('Size (px)', () => s().style.fontSize, (v) => stage.setStyle('font-size', `${v}px`), { min: 8, max: 600 }),
-          selectField(
-            'Weight',
-            WEIGHTS,
-            () => (WEIGHTS.some(([w]) => w === s().style.fontWeight) ? s().style.fontWeight : '400'),
-            (v) => stage.setStyle('font-weight', v),
-          ),
+        selectField(
+          'Weight',
+          WEIGHTS,
+          () => (WEIGHTS.some(([w]) => w === s().style.fontWeight) ? s().style.fontWeight : '400'),
+          (v) => stage.setStyle('font-weight', v),
         ),
-        fontField(),
-        h('div', { class: 'field' }, 'Align', h('div', { class: 'row' }, aligns)),
-        s().canList &&
-          h(
-            'div',
-            { class: 'field' },
-            'List',
-            h(
-              'div',
-              { class: 'row' },
-              ['ul', 'ol'].map((kind) => {
-                const b = button(kind === 'ul' ? 'Bullets' : 'Numbers', () => stage.setList(kind));
-                bindings.push(() => b.classList.toggle('is-on', s().list === kind));
-                return b;
-              }),
-            ),
-          ),
         swatches('Colour', TEXT_COLORS, () => s().style.color, (c) => stage.setStyle('color', c)),
         h('p', {}, 'While typing: ', h('kbd', {}, 'Ctrl+B'), ' bold, ', h('kbd', {}, 'Ctrl+I'), ' serif italic, ', h('kbd', {}, 'Shift+Enter'), ' new line. Start a line with ', h('kbd', {}, '- '), ' or ', h('kbd', {}, '1. '), ' for a list.'),
       ),
@@ -508,25 +563,29 @@ function elementPanels() {
   }
 
   const anim = (patch) => stage.setAnim({ ...s().anim, ...patch });
+  const presetHint = h('p', {});
+  bindings.push(() => (presetHint.textContent = describe(PRESETS, s().anim.preset)));
   const stagger = h('input', { type: 'checkbox', onchange: () => anim({ stagger: stagger.checked }) });
   panels.push(
     group(
       'Animation',
       h(
         'div',
-        { class: 'row' },
-        selectField('Preset', PRESETS.map((p) => [p, p || 'None']), () => s().anim.preset, (preset) => anim({ preset })),
+        { class: 'row row-main' },
+        selectField('Preset', PRESETS, () => s().anim.preset, (preset) => anim({ preset })),
         numberField('Delay (ms)', () => parseFloat(s().anim.delay) || 0, (ms) => anim({ delay: ms ? `${ms}ms` : '' }), { min: 0, step: 20 }),
       ),
       h('label', { class: 'check' }, bind(stagger, () => s().anim.stagger, 'checked'), 'Stagger: animate its children one by one'),
-      h('p', {}, 'Animations play in the deck, not here. Press Present to see them.'),
+      presetHint,
+      button('Play animations', () => stage.play(), { title: 'Plays every animation on this slide, here' }),
     ),
   );
 
   const morphName = h('input', { type: 'text', spellcheck: false, placeholder: 'none', oninput: () => stage.setMorphName(morphName.value) });
   panels.push(
-    group(
+    foldGroup(
       'Morph',
+      slideInfo?.transition === 'morph',
       field('Object name', bind(morphName, () => s().morphName)),
       h('p', {}, 'On a slide with the Morph transition, an object moves into place from the object with the same name on the slide before. Duplicated slides get matching names by themselves. Type the same name on two different objects to morph one into the other.'),
     ),
@@ -535,7 +594,7 @@ function elementPanels() {
   panels.push(
     group(
       null,
-      h('div', { class: 'row' }, button('Duplicate', () => stage.duplicate(), { title: 'Ctrl+D' }), button('Delete', () => stage.remove(), { title: 'Delete' })),
+      h('div', { class: 'row' }, button('Duplicate', () => stage.duplicate(), { title: 'Ctrl+D' })),
     ),
   );
   return panels;
@@ -579,11 +638,6 @@ function pdfPanels() {
   ];
 }
 
-function fontField() {
-  const select = h('select', { onchange: () => applyFont(select.value) }, fontOptions());
-  return field('Font', bind(select, () => currentFont(selection)));
-}
-
 // Editing a code block: the code itself is typed here, not on the slide,
 // because the slide shows the highlighted version.
 function codePanel() {
@@ -618,9 +672,12 @@ function slidePanels() {
   const s = () => slideInfo;
   const dim = h('input', { type: 'range', min: 0, max: 1, step: 0.02, oninput: () => stage.setSlide('data-bg-dim', dim.value) });
   const notes = h('textarea', { placeholder: 'What you want to say on this slide.', oninput: () => stage.setNotes(notes.value) });
-  const morphHint = h('p', {}, 'Morph: everything that is also on the slide before glides to its new place, size and colour. The rest fades. Easiest way: duplicate a slide, change the copy, set Morph on the copy.');
-  bindings.push(() => (morphHint.hidden = s().transition !== 'morph'));
+  const sub = !!state.current && isSubSlide(state.current) && state.files.indexOf(state.current) > 0;
+  const transitionHint = h('p', {});
+  bindings.push(() => (transitionHint.textContent = describe(TRANSITIONS, s().transition)));
   const bgImage = h('img', { class: 'preview-img', alt: '' });
+  const removeBg = button('Remove image', () => stage.setSlide('data-background-image', ''));
+  bindings.push(() => (removeBg.hidden = !s().image));
   bindings.push(() => {
     bgImage.hidden = !s().image;
     if (s().image && bgImage.getAttribute('src') !== s().image) bgImage.src = s().image;
@@ -629,14 +686,21 @@ function slidePanels() {
   return [
     group(
       'Slide',
-      h('h2', {}, slideInfo.layout ? `Layout: ${slideInfo.layout}` : 'Slide'),
+      h('h2', {}, slideInfo.layout ? `Layout: ${layoutName(slideInfo.layout)}` : 'Slide'),
       h('p', {}, 'Nothing is selected. Click something on the slide, or add a text box, image or rectangle from the bar above.'),
     ),
-    group(
-      'Transition',
-      selectField('When this slide appears', TRANSITIONS.map((v) => [v, v || 'Default']), () => s().transition, (v) => stage.setSlide('data-transition', v)),
-      morphHint,
-    ),
+    sub
+      ? group(
+          'Sub-slide',
+          h('p', {}, `This is a window on slide ${headIndex(state.files.indexOf(state.current)) + 1}. In the deck the click before this zooms into the window until it fills the screen. After the last sub-slide the next click zooms back out to the whole slide, then moves on. Move or resize the window on that slide.`),
+          button('Go to its slide', () => select(state.files[headIndex(state.files.indexOf(state.current))])),
+        )
+      : group(
+          'Transition',
+          selectField('When this slide appears', TRANSITIONS, () => s().transition, (v) => stage.setSlide('data-transition', v)),
+          transitionHint,
+          button('Play this slide', () => stage.play({ transition: true }), { title: 'Plays the transition and the animations, here' }),
+        ),
     group(
       'Background',
       field('Darkness of the animated background', bind(dim, () => (s().dim === '' ? '0.62' : String(s().dim)))),
@@ -646,7 +710,7 @@ function slidePanels() {
         'div',
         { class: 'row' },
         button('Full-screen image', () => openImages('background')),
-        button('Remove image', () => stage.setSlide('data-background-image', '')),
+        removeBg,
       ),
     ),
     group('Speaker notes', bind(notes, () => s().notes)),
@@ -709,6 +773,10 @@ function useImage(url) {
   } else stage.insert('image', { src: url });
 }
 
+// Long file names keep their start and their end, so files that only differ at
+// the end ("screenshot-2026-11-17-100218.png") can still be told apart.
+const shortName = (name) => (name.length > 24 ? `${name.slice(0, 11)}…${name.slice(-12)}` : name);
+
 async function openImages(mode) {
   imageMode = mode;
   $('image-panel-title').textContent = { insert: 'Add image', replace: 'Replace image', background: 'Full-screen image', pdf: 'Add PDF', 'replace-pdf': 'Replace PDF' }[mode];
@@ -725,7 +793,7 @@ async function openImages(mode) {
           'button',
           { type: 'button', class: 'thumb', title: name, onclick: () => useImage(`/assets/${name}`) },
           isPdfMode() ? h('span', { class: 'thumb-pdf' }, 'PDF') : h('img', { src: `/assets/${name}`, alt: '', loading: 'lazy' }),
-          h('span', {}, name),
+          h('span', {}, shortName(name)),
         ),
       ),
       ...(files.length ? [] : [h('p', { class: 'hint' }, isPdfMode() ? 'No PDFs in assets/ yet. Upload one.' : 'No images in assets/ yet. Upload one.')]),
@@ -780,7 +848,7 @@ $('paste').addEventListener('click', pasteClipboard);
 let snapOn = localStorage.getItem('fogya-snap') !== 'off';
 
 function applySnap() {
-  $('snap').textContent = snapOn ? 'Snap on' : 'Snap off';
+  $('snap').title = `Snap is ${snapOn ? 'on' : 'off'}: edges, centres and margins ${snapOn ? 'pull' : 'do not pull'} what you drag. Hold Alt to switch it for one drag.`;
   $('snap').classList.toggle('is-on', snapOn);
   $('snap').setAttribute('aria-pressed', String(snapOn));
   stage?.setSnap(snapOn);
@@ -809,8 +877,6 @@ $('r-size').addEventListener('input', () => {
   const v = $('r-size').valueAsNumber;
   if (Number.isFinite(v) && v >= 8) stage?.setStyle('font-size', v + 'px');
 });
-$('r-transition').append(...TRANSITIONS.map((v) => h('option', { value: v }, v || 'Default')));
-$('r-transition').addEventListener('change', () => stage?.setSlide('data-transition', $('r-transition').value));
 ['left', 'center', 'right'].forEach((value) => $('r-' + value).addEventListener('click', () => stage?.setStyle('text-align', value)));
 $('r-bullets').addEventListener('click', () => stage?.setList('ul'));
 $('r-numbers').addEventListener('click', () => stage?.setList('ol'));
@@ -822,19 +888,18 @@ function updateRibbon() {
   $('paste').disabled = !state.visual || !clipboard;
   $('front').disabled = $('back').disabled = !sel?.box;
   for (const id of ['r-font', 'r-size', 'r-left', 'r-center', 'r-right']) $(id).disabled = !textual;
-  $('r-transition').disabled = !state.visual || !slideInfo;
   const set = (el, value) => {
     if (document.activeElement !== el && el.value !== value) el.value = value;
   };
   set($('r-font'), textual ? currentFont(sel) : '');
   set($('r-size'), textual ? String(sel.style.fontSize) : '');
-  set($('r-transition'), slideInfo?.transition || '');
   for (const value of ['left', 'center', 'right']) $('r-' + value).classList.toggle('is-on', textual && sel.style.textAlign === value);
   $('r-bullets').disabled = $('r-numbers').disabled = !sel?.canList;
   $('r-bullets').classList.toggle('is-on', sel?.list === 'ul');
   $('r-numbers').classList.toggle('is-on', sel?.list === 'ol');
 }
 $('undo').addEventListener('click', () => stage?.undo());
+$('revert').addEventListener('click', () => stage?.revert());
 $('redo').addEventListener('click', () => stage?.redo());
 
 // Shortcuts also work when the focus is on the editor around the slide.
@@ -891,8 +956,8 @@ async function select(file, { reload = false } = {}) {
     selection = null;
     slideInfo = null;
     $('current-file').textContent = `slides/${file}`;
-    $('present').href = `/#/${state.files.indexOf(file)}`;
-    renderList();
+    $('present').href = presentLink(file);
+    showActiveRow();
     showCode(text);
     setStatus('Saved');
     if (stage) setVisual(stage.open(file, text).visual);
@@ -909,50 +974,145 @@ async function select(file, { reload = false } = {}) {
   });
 }
 
-function tool(label, title, onClick, disabled = false) {
-  return h('button', {
-    type: 'button',
-    class: 'tool',
-    textContent: label,
-    title,
-    'aria-label': title,
-    disabled,
-    onclick: (e) => {
-      e.stopPropagation();
-      onClick();
+function tool(name, title, onClick, disabled = false) {
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: 'tool',
+      title,
+      'aria-label': title,
+      disabled,
+      onclick: (e) => {
+        e.stopPropagation();
+        onClick();
+      },
     },
-  });
+    icon(name),
+  );
+}
+
+// How a slide is shown in the list: its heading, and the next line of text on
+// it, read from the slide in the frame. Slides that share a heading (a
+// duplicated slide) are told apart by that second line.
+const slug = (file) => stripPrefix(file).replace(/\.(html|md)$/i, '');
+
+// Where Present opens: reveal.js counts a slide's sub-slides downwards, #/4/1 is 5.1.
+function presentLink(file) {
+  const [h, v = 0] = (slideNumbers(state.files)[file] || '1').split('.').map(Number);
+  return v ? `/#/${h - 1}/${v}` : `/#/${h - 1}`;
+}
+const TEXT = 'h1, h2, h3, h4, p, li, figcaption, th, td';
+
+function slideSummary(file) {
+  let section = null;
+  try {
+    section = frame.contentDocument?.querySelector(`.reveal .slides section[data-file="${CSS.escape(file)}"]`);
+  } catch {
+    section = null;
+  }
+  if (!section) return { title: slug(file), detail: '' };
+  const texts = [...section.querySelectorAll(TEXT)]
+    .filter((el) => !el.closest('aside.notes') && !el.parentElement.closest(TEXT))
+    .map((el) => el.textContent.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+  const heading = [...section.querySelectorAll('h1, h2, h3')].find((el) => !el.closest('aside.notes'));
+  const title = heading?.textContent.replace(/\s+/g, ' ').trim() || texts[0] || slug(file);
+  return { title, detail: texts.find((t) => t !== title) || '' };
+}
+
+function updateTitles() {
+  for (const row of listEl.children) {
+    const { title, detail } = slideSummary(row.dataset.file);
+    const name = row.querySelector('.slide-title');
+    const sub = row.querySelector('.slide-detail');
+    // No second line of text: the file name tells it apart instead.
+    const second = detail || slug(row.dataset.file);
+    if (name.textContent !== title) name.textContent = title;
+    if (sub.textContent !== second) sub.textContent = second;
+    sub.classList.toggle('is-file', !detail);
+    row.setAttribute('aria-label', `${row.querySelector('.slide-num').textContent}. ${title}${detail ? `, ${detail}` : ''}`);
+  }
+}
+
+let titleTimer = 0;
+const updateTitlesSoon = (ms = 300) => {
+  clearTimeout(titleTimer);
+  titleTimer = setTimeout(updateTitles, ms);
+};
+
+// Opening another slide only moves the highlight; the list stays as it is,
+// scroll position included. Rebuilt only when the rows no longer match the files.
+function showActiveRow() {
+  const rows = [...listEl.children];
+  if (rows.length !== state.files.length || rows.some((row, i) => row.dataset.file !== state.files[i])) return renderList();
+  for (const row of rows) {
+    const active = row.dataset.file === state.current;
+    row.classList.toggle('is-active', active);
+    row.tabIndex = active ? 0 : -1;
+    if (active) row.setAttribute('aria-current', 'true');
+    else row.removeAttribute('aria-current');
+  }
+  if (!state.current && rows[0]) rows[0].tabIndex = 0;
+  listEl.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' });
 }
 
 function renderList() {
+  // Numbered straight through, sub-slides included, the way the deck counts them.
+  const subs = state.files.filter((f, i) => i > 0 && isSubSlide(f)).length;
   $('count').textContent = `(${state.files.length})`;
+  $('count').title = subs ? `${state.files.length} slides, ${subs} of them sub-slides` : `${state.files.length} slides`;
+  // Rebuilding empties the list for a moment, which would throw its scroll
+  // back to the top: keep it where it was.
+  const scroll = listEl.scrollTop;
   listEl.replaceChildren(
     ...state.files.map((file, index) => {
+      const active = file === state.current;
+      const sub = isSubSlide(file) && index > 0;
       const row = h(
         'li',
-        { class: `slide-row${file === state.current ? ' is-active' : ''}`, tabIndex: 0, draggable: true, title: file },
+        { class: `slide-row${active ? ' is-active' : ''}${sub ? ' is-sub' : ''}`, tabIndex: active ? 0 : -1, draggable: true, title: `slides/${file}` },
         h('span', { class: 'slide-num' }, String(index + 1).padStart(2, '0')),
-        h('span', { class: 'slide-name' }, file.replace(/^\d+[-_]?/, '').replace(/\.html$/i, '')),
+        h('span', { class: 'slide-name' }, h('span', { class: 'slide-title' }), h('span', { class: 'slide-detail' })),
         h(
           'span',
           { class: 'slide-tools' },
-          tool('↑', 'Move up', () => move(index, index - 1), index === 0),
-          tool('↓', 'Move down', () => move(index, index + 1), index === state.files.length - 1),
-          tool('D', 'Duplicate slide', () => duplicate(file)),
-          tool('X', 'Delete slide', () => remove(file)),
+          tool('up', sub ? 'Move up' : 'Move up, with its sub-slides', () => moveBy(index, -1), index === 0),
+          tool('down', sub ? 'Move down' : 'Move down, with its sub-slides', () => moveBy(index, 1), index === state.files.length - 1),
+          sub
+            ? tool('outdent', 'Make it a slide of its own', () => nest(file, false))
+            : tool('indent', 'Make it a sub-slide of the slide above', () => nest(file, true), index === 0),
+          tool('copy', 'Duplicate slide', () => duplicate(file)),
+          tool('delete', 'Delete slide', () => remove(file)),
         ),
       );
+      if (active) row.setAttribute('aria-current', 'true');
       row.dataset.file = file;
       row.addEventListener('click', () => select(file));
       row.addEventListener('keydown', (e) => {
-        if (e.target === row && (e.key === 'Enter' || e.key === ' ')) {
+        if (e.target !== row) return;
+        if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           select(file);
+          return;
         }
+        // Arrow keys, Home and End walk the list and open the slide.
+        const to = { ArrowUp: index - 1, ArrowDown: index + 1, Home: 0, End: state.files.length - 1 }[e.key];
+        if (to == null || to < 0 || to >= state.files.length) return;
+        e.preventDefault();
+        select(state.files[to]).then(() => listEl.children[to]?.focus());
       });
       return row;
     }),
   );
+  // Headings first: rows without them are shorter, and the scroll would land wrong.
+  updateTitles();
+  listEl.scrollTop = scroll;
+  // The open slide stays in view (after the arrow keys, a move or a new slide).
+  listEl.querySelector('.is-active')?.scrollIntoView({ block: 'nearest' });
+  // Nothing open yet: the first row is where Tab lands.
+  if (!listEl.querySelector('[tabindex="0"]') && listEl.firstElementChild) listEl.firstElementChild.tabIndex = 0;
+  updateTitlesSoon(600); // the frame may still be swapping in changed slides
 }
 
 // After the server renames files (numbers change), re-open ours under its new name.
@@ -961,15 +1121,60 @@ async function reopen(file) {
   await select(file);
 }
 
-async function move(from, to) {
-  if (to < 0 || to >= state.files.length || from === to) return;
+// The rows that move together: a slide with its sub-slides, or one sub-slide.
+function blockAt(index) {
+  if (isSubSlide(state.files[index])) return [index, index];
+  let end = index;
+  while (end + 1 < state.files.length && isSubSlide(state.files[end + 1])) end++;
+  return [index, end];
+}
+
+function headOf(index) {
+  let i = index;
+  while (i > 0 && isSubSlide(state.files[i])) i--;
+  return i;
+}
+
+// One step up or down. A slide jumps over the whole slide (and sub-slides) next
+// to it, taking its own sub-slides along. A sub-slide moves one row; past the
+// edge of its slide it becomes a sub-slide of the neighbouring slide.
+function moveBy(index, dir) {
+  const [start, end] = blockAt(index);
+  if (start === end && isSubSlide(state.files[index])) return move(index, index + dir);
+  if (dir < 0) return start > 0 && move(start, headOf(start - 1), end);
+  if (end + 1 >= state.files.length) return;
+  const [, nextEnd] = blockAt(end + 1);
+  return move(start, nextEnd - end + start, end);
+}
+
+// Moves the rows from..last (default: one row) so the first lands at `to`,
+// counted in the list without the moved rows.
+async function move(from, to, last = from) {
+  if (to < 0 || to > state.files.length - (last - from + 1) || from === to) return;
   await flushSave();
   const order = [...state.files];
-  order.splice(to, 0, order.splice(from, 1)[0]);
+  order.splice(to, 0, ...order.splice(from, last - from + 1));
+  await reorder(order);
+}
+
+async function reorder(order) {
   await guard(async () => {
     const result = await api('POST', '/_reorder', { order });
+    stage?.renamed(result.renamed);
     const current = result.renamed[state.current] || state.current;
     state.files = result.slides;
+    await reopen(current);
+  });
+}
+
+// Turns a slide into a sub-slide of the slide above it, or back into a slide.
+async function nest(file, sub) {
+  await flushSave();
+  await guard(async () => {
+    const result = await api('POST', `/${enc(file)}/nest`, { sub });
+    stage?.renamed(result.renamed);
+    const current = result.renamed[state.current] || state.current;
+    state.files = result.slides || (await api('GET')).slides;
     await reopen(current);
   });
 }
@@ -1004,9 +1209,10 @@ async function remove(file) {
 $('new-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const input = $('new-name');
+  const sub = event.submitter?.value === 'sub' && !!state.current;
   guard(async () => {
     await flushSave();
-    const created = await api('POST', '', { name: input.value.trim() || 'slide', ext: 'html', after: state.current });
+    const created = await api('POST', '', { name: input.value.trim(), ext: 'html', after: state.current, sub });
     input.value = '';
     state.files = (await api('GET')).slides;
     await reopen(created.file);
@@ -1018,12 +1224,12 @@ async function convertMarkdown() {
   if (!file || !isMarkdown(file)) return;
   await flushSave();
   await guard(async () => {
-    const name = file.replace(/^\d+[-_]?/, '').replace(/\.md$/i, '');
+    const name = stripPrefix(file).replace(/\.md$/i, '');
     const content = `${toSectionHtml(file, state.text)}\n`;
-    const created = await api('POST', '', { name, ext: 'html', after: file, content });
+    const created = await api('POST', '', { name, ext: 'html', after: file, content, sub: isSubSlide(file) });
     await api('DELETE', `/${enc(file)}`, {});
     state.files = (await api('GET')).slides;
-    const at = state.files.findIndex((f) => f.replace(/^\d+[-_]?/, '') === created.file.replace(/^\d+[-_]?/, ''));
+    const at = state.files.findIndex((f) => stripPrefix(f) === stripPrefix(created.file));
     setTab('design');
     await reopen(state.files[at]);
   });
@@ -1061,11 +1267,13 @@ listEl.addEventListener('drop', (event) => {
   event.preventDefault();
   const box = row.getBoundingClientRect();
   let to = state.files.indexOf(row.dataset.file) + (event.clientY < box.top + box.height / 2 ? 0 : 1);
-  if (to > dragFrom) to -= 1;
-  const from = dragFrom;
+  const [from, last] = blockAt(dragFrom);
+  // A slide (with its sub-slides) lands between slides, never inside another slide's sub-slides.
+  if (from !== last || !isSubSlide(state.files[from])) while (to < state.files.length && isSubSlide(state.files[to])) to++;
   dragFrom = -1;
   clearDrop();
-  move(from, to);
+  if (to >= from && to <= last + 1) return; // dropped onto itself
+  move(from, to > last ? to - (last - from + 1) : to, last);
 });
 
 listEl.addEventListener('dragend', () => {

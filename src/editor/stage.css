@@ -35,6 +35,23 @@
   min-height: 24px;
 }
 
+/* Play (in the Design tab): the slide and every animated element jump to where
+   they begin, then the deck's own rules move them into place. */
+.is-editing .reveal .slides section.fx-replay {
+  transition: none !important;
+}
+
+.is-editing .reveal .slides section.fx-replay :is(
+    [data-anim]:not([data-anim~='stagger']),
+    [class*='anim-']:not(.anim-stagger),
+    :is([data-anim~='stagger'], .anim-stagger) > *
+  ) {
+  opacity: var(--anim-opacity, 0) !important;
+  transform: var(--anim-from) !important;
+  clip-path: var(--anim-clip, none) !important;
+  transition: none !important;
+}
+
 /* ---- Selection overlay ---------------------------------------------------- */
 
 #fx-overlay {

@@ -29,13 +29,13 @@
             <select id="r-font" class="r-font" aria-label="Font" title="Font"><option value="">Font</option></select>
             <input id="r-size" class="r-size" type="number" min="8" max="600" aria-label="Text size in px" title="Text size (px)" />
             <span class="seg">
-              <button class="btn" id="r-bullets" type="button" title="Bullets (Ctrl+Shift+8)" aria-label="Bullets">•</button>
-              <button class="btn" id="r-numbers" type="button" title="Numbers (Ctrl+Shift+7)" aria-label="Numbers">1.</button>
+              <button class="btn btn-icon" id="r-bullets" type="button" title="Bullets (Ctrl+Shift+8)" aria-label="Bullets" data-icon="bullets"></button>
+              <button class="btn btn-icon" id="r-numbers" type="button" title="Numbers (Ctrl+Shift+7)" aria-label="Numbers" data-icon="numbers"></button>
             </span>
             <span class="seg">
-              <button class="btn" id="r-left" type="button" title="Align left">L</button>
-              <button class="btn" id="r-center" type="button" title="Align centre">C</button>
-              <button class="btn" id="r-right" type="button" title="Align right">R</button>
+              <button class="btn btn-icon" id="r-left" type="button" title="Align left" aria-label="Align left" data-icon="align-left"></button>
+              <button class="btn btn-icon" id="r-center" type="button" title="Align centre" aria-label="Align centre" data-icon="align-center"></button>
+              <button class="btn btn-icon" id="r-right" type="button" title="Align right" aria-label="Align right" data-icon="align-right"></button>
             </span>
           </div>
           <span class="rlabel">Text</span>
@@ -43,29 +43,23 @@
 
         <section class="rgroup" aria-label="Arrange">
           <div class="rtools">
-            <button class="btn" id="front" type="button">To front</button>
-            <button class="btn" id="back" type="button">To back</button>
-            <button class="btn" id="snap" type="button" aria-pressed="true" title="Snap to edges, centres and margins while dragging. Hold Alt to switch it off for one drag.">Snap on</button>
+            <button class="btn btn-icon" id="front" type="button" title="To front" aria-label="To front" data-icon="front"></button>
+            <button class="btn btn-icon" id="back" type="button" title="To back" aria-label="To back" data-icon="back"></button>
+            <button class="btn btn-icon" id="snap" type="button" aria-pressed="true" aria-label="Snap" title="Snap to edges, centres and margins while dragging. Hold Alt to switch it off for one drag." data-icon="snap"></button>
           </div>
           <span class="rlabel">Arrange</span>
         </section>
 
         <section class="rgroup" aria-label="Edit">
           <div class="rtools">
-            <button class="btn" id="undo" type="button" title="Ctrl+Z">Undo</button>
-            <button class="btn" id="redo" type="button" title="Ctrl+Y">Redo</button>
-            <button class="btn" id="copy" type="button" title="Copy the selected element (Ctrl+C). Ctrl+X cuts.">Copy</button>
-            <button class="btn" id="paste" type="button" title="Paste onto this slide (Ctrl+V)">Paste</button>
-            <button class="btn" id="del" type="button" title="Delete">Delete</button>
+            <button class="btn btn-icon" id="undo" type="button" title="Undo (Ctrl+Z)" aria-label="Undo" data-icon="undo"></button>
+            <button class="btn btn-icon" id="redo" type="button" title="Redo (Ctrl+Y)" aria-label="Redo" data-icon="redo"></button>
+            <button class="btn btn-icon" id="revert" type="button" title="Revert slide: put this slide back the way it was when you first opened it. Ctrl+Z undoes this." aria-label="Revert slide" data-icon="revert" disabled></button>
+            <button class="btn btn-icon" id="copy" type="button" title="Copy the selected element (Ctrl+C). Ctrl+X cuts." aria-label="Copy" data-icon="copy"></button>
+            <button class="btn btn-icon" id="paste" type="button" title="Paste onto this slide (Ctrl+V)" aria-label="Paste" data-icon="paste"></button>
+            <button class="btn btn-icon" id="del" type="button" title="Delete (Del)" aria-label="Delete" data-icon="delete"></button>
           </div>
           <span class="rlabel">Edit</span>
-        </section>
-
-        <section class="rgroup" aria-label="Slide">
-          <div class="rtools">
-            <select id="r-transition" class="r-transition" aria-label="Slide transition" title="How this slide appears"></select>
-          </div>
-          <span class="rlabel">Transition</span>
         </section>
       </div>
 
@@ -82,8 +76,11 @@
         <form class="new-slide" id="new-form" autocomplete="off">
           <label for="new-name">New slide after the selected one</label>
           <input id="new-name" name="name" type="text" placeholder="name, e.g. results" spellcheck="false" />
-          <button class="btn" type="submit">Add blank slide</button>
-          <p class="hint">To reuse a layout, duplicate its slide with the D button.</p>
+          <div class="new-slide-actions">
+            <button class="btn" type="submit" value="slide">Add slide</button>
+            <button class="btn" type="submit" value="sub" title="A slide inside the selected slide, numbered 5.1, 5.2. It zooms in from its slide.">Add sub-slide</button>
+          </div>
+          <p class="hint">To reuse a layout, duplicate its slide with the copy button next to its name.</p>
         </form>
       </aside>
 

@@ -20,7 +20,7 @@ const INLINE = new Set(['EM', 'STRONG', 'B', 'I', 'U', 'SPAN', 'CODE', 'BR', 'A'
  * and tells reveal where a morph chain starts, so nothing else morphs.
  */
 export function prepareMorph(slidesEl) {
-  const slides = [...slidesEl.querySelectorAll(':scope > section')];
+  const slides = [...slidesEl.querySelectorAll('section[data-file]')]; // in deck order, sub-slides included
   slides.forEach((slide, i) => {
     if (slide.dataset.morphAuto) {
       slide.removeAttribute('data-auto-animate');
@@ -41,7 +41,7 @@ export function prepareMorph(slidesEl) {
 // Position and size as drawn, relative to the element's own slide. Unlike
 // reveal's default this includes elements nudged with `translate`.
 function measure(element) {
-  const slide = element.closest('.slides > section') || element.parentElement;
+  const slide = element.closest('section[data-file]') || element.closest('.slides > section') || element.parentElement;
   const s = slide.getBoundingClientRect();
   const r = element.getBoundingClientRect();
   return { x: r.left - s.left, y: r.top - s.top, width: r.width, height: r.height };

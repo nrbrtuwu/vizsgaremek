@@ -47,6 +47,11 @@ export function initStage(ctx) {
 
   const undoStack = [];
   const redoStack = [];
+  // Undo history of every slide opened in this session, so switching slides
+  // does not lose it. `original` is the file as it was when first opened.
+  const history = new Map(); // file -> { undo, redo, saved, original }
+  let historyFlushed = false; // the open slide's history is already in the map
+  let playTimer = 0;
   let snapKey = '';
   let snapTime = 0;
 
@@ -147,10 +152,13 @@ export function initStage(ctx) {
     return `${prefix}${clone.outerHTML}\n`;
   }
 
+  // This file's sections on the page, also when it is a sub-slide inside a stack.
+  const ownSections = () => (file ? [...ctx.slidesEl.querySelectorAll(`section[data-file="${CSS.escape(file)}"]`)] : []);
+
   // Put the given HTML on screen in place of this file's current slide.
   function mount(html) {
     const fresh = ctx.sectionsFor(file, html);
-    const old = [...ctx.slidesEl.children].filter((s) => s.dataset.file === file);
+    const old = ownSections();
     if (old.length) {
       old[0].before(...fresh);
       old.forEach((s) => s.remove());
@@ -197,6 +205,7 @@ export function initStage(ctx) {
     }
     snapKey = key;
     snapTime = now;
+    historyFlushed = false;
     undoStack.push(raw());
     if (undoStack.length > 200) undoStack.shift();
     redoStack.length = 0;
@@ -242,12 +251,35 @@ export function initStage(ctx) {
   // The list an item belongs to, when that list can be typed in.
   const editableListOf = (el) => (el?.tagName === 'LI' && isList(el.parentElement) && isTextEditable(el.parentElement) ? el.parentElement : null);
 
+  // What the selection is called in the editor: words, not HTML. A layout's
+  // own parts are named by their role (the class), the rest by what they are.
+  const ROLE_NAMES = {
+    label: 'Eyebrow', kicker: 'Eyebrow', lead: 'Intro text', 'section-title': 'Section title', 'section-index': 'Section number',
+    caption: 'Caption', cite: 'Source', meta: 'Details', 'stat-number': 'Big number', 'stat-text': 'Number caption',
+    'stat-row': 'Numbers row', unit: 'Unit', timeline: 'Timeline', item: 'Item', items: 'Items', col: 'Column', side: 'Side column',
+    'side-head': 'Side heading', stack: 'Stack', grid: 'Grid', 'closing-row': 'Closing row', before: 'Before', after: 'After',
+    wordmark: 'Wordmark', 'code-panel': 'Code block', 'code-file': 'File name',
+  };
+  const TAG_NAMES = {
+    H1: 'Title', H2: 'Heading', H3: 'Subheading', H4: 'Subheading', P: 'Text', UL: 'Bullet list', OL: 'Numbered list', LI: 'List item',
+    IMG: 'Image', FIGURE: 'Image', FIGCAPTION: 'Caption', HEADER: 'Heading group', FOOTER: 'Footer', DIV: 'Group', TABLE: 'Table',
+    TR: 'Table row', TH: 'Table cell', TD: 'Table cell', BLOCKQUOTE: 'Quote', PRE: 'Code block', A: 'Link', SPAN: 'Text',
+    STRONG: 'Text', EM: 'Text', ASIDE: 'Side note', VIDEO: 'Video',
+  };
+
   function label(el) {
-    const cls = [...el.classList].filter((c) => c !== 'box' && c !== 'shape' && !c.startsWith('fx-'))[0];
-    if (codeOf(el)) return 'code block';
-    if (isPdf(el)) return 'pdf';
-    const kind = isBox(el) ? (el.tagName === 'IMG' ? 'image' : isShape(el) ? 'shape' : 'text box') : el.tagName.toLowerCase();
-    return cls ? `${kind} .${cls}` : kind;
+    if (codeOf(el)) return 'Code block';
+    if (isPdf(el)) return 'PDF';
+    if (isBox(el)) {
+      if (el.classList.contains('sub-window')) return 'Sub-slide window';
+      if (el.tagName === 'IMG' || imgOf(el)) return 'Image';
+      if (isShape(el)) return 'Rectangle';
+      if (/^H[1-4]$/.test(el.tagName)) return 'Heading';
+      if (isList(el)) return TAG_NAMES[el.tagName];
+      return 'Text box';
+    }
+    const role = [...el.classList].find((c) => ROLE_NAMES[c]);
+    return role ? ROLE_NAMES[role] : TAG_NAMES[el.tagName] || 'Element';
   }
 
   // ---- Geometry -------------------------------------------------------------
@@ -374,6 +406,7 @@ export function initStage(ctx) {
       canDetach: !isBox(el) && !NO_DETACH.has(el.tagName),
       canSetWidth: canSetWidth(el),
       morphName: el.getAttribute('data-id') || '',
+      subWindow: el.classList.contains('sub-window') ? el.getAttribute('data-sub') || '' : null,
       code: codeInfo(el),
       style: {
         fontSize: round(parseFloat(cs.fontSize)),
@@ -417,7 +450,18 @@ export function initStage(ctx) {
     };
   }
 
-  const emitSelect = () => emit('select', selected && selected.isConnected ? info(selected) : null, slideInfo(), { undo: undoStack.length, redo: redoStack.length });
+  function stash() {
+    history.set(file, { ...history.get(file), undo: [...undoStack], redo: [...redoStack], saved: lastSaved });
+  }
+
+  const sameText = (a, b) => (a || '').trim() === (b || '').trim();
+  const canRevert = () => !!src && !!history.get(file)?.originalHtml && !sameText(getHtml(), history.get(file).originalHtml);
+  const emitSelect = () =>
+    emit('select', selected && selected.isConnected ? info(selected) : null, slideInfo(), {
+      undo: undoStack.length,
+      redo: redoStack.length,
+      revert: canRevert(),
+    });
 
   function select(el) {
     if (editing && editing !== el) commitEdit();
@@ -916,10 +960,19 @@ export function initStage(ctx) {
     /** Show a slide file. Returns { visual } - false means code view only. */
     open(name, text) {
       commitEdit();
+      if (file && !historyFlushed) stash();
+      historyFlushed = false;
+      const past = history.get(name);
+      // Keep the slide's history only if the file is still as we left it.
+      const keep = past && sameText(past.saved, text);
+      undoStack.splice(0, undoStack.length, ...(keep ? past.undo : []));
+      redoStack.splice(0, redoStack.length, ...(keep ? past.redo : []));
+      snapKey = '';
       file = name;
       lastSaved = text;
-      undoStack.length = redoStack.length = 0;
       setModel(text);
+      // `originalHtml` is the same file as the editor writes it, to compare with.
+      if (!keep) history.set(name, { undo: [], redo: [], saved: text, original: past?.original ?? text, originalHtml: past?.originalHtml ?? getHtml() });
       emitSelect();
       return { visual: !!src };
     },
@@ -945,7 +998,7 @@ export function initStage(ctx) {
     onDisk(list) {
       const sameAsSaved = (s) => s.html === toSectionHtml(s.file, lastSaved);
       let mine = file && (list.find((s) => s.file === file) || list.find(sameAsSaved));
-      const kept = file ? [...ctx.slidesEl.children].filter((s) => s.dataset.file === file) : [];
+      const kept = ownSections();
       if (mine && mine.file !== file) {
         // Reordering renames files: follow our slide to its new name.
         file = mine.file;
@@ -953,14 +1006,9 @@ export function initStage(ctx) {
         emit('renamed', file);
       }
       const external = mine && !sameAsSaved(mine);
-      const next = list.flatMap((s) => (s === mine && !external && kept.length ? kept : ctx.sectionsFor(s.file, s.html)));
       // Swap the other slides around the one being edited without taking it
       // out of the page: detaching it would end typing in it after every save.
-      const parent = ctx.slidesEl;
-      [...parent.children].forEach((child) => !next.includes(child) && child.remove());
-      next.forEach((node, i) => {
-        if (parent.children[i] !== node) parent.insertBefore(node, parent.children[i] || null);
-      });
+      ctx.renderSlides(list, (s) => (s === mine && !external && kept.length ? kept : null));
       ctx.refresh();
       if (mine) ctx.gotoFile(file);
       updateOverlay();
@@ -1406,6 +1454,55 @@ export function initStage(ctx) {
       if (!src || !redoStack.length) return;
       undoStack.push(raw());
       restore(redoStack.pop());
+    },
+
+    /**
+     * Play the slide's animations here, the way the deck does: its element
+     * presets, and with `transition` also the slide's own arrival. The editor
+     * normally shows everything at rest (.no-motion); this lifts that briefly.
+     */
+    play({ transition = false } = {}) {
+      if (!live) return;
+      commitEdit();
+      const root = doc.documentElement;
+      clearTimeout(playTimer);
+      overlay.style.visibility = 'hidden';
+      root.classList.remove('no-motion');
+      live.classList.add('fx-replay');
+      if (transition) live.classList.replace('present', 'future');
+      void live.offsetWidth; // start from the hidden state
+      live.classList.remove('fx-replay');
+      if (transition) live.classList.replace('future', 'present');
+      // Wait for the slowest element, then go back to the still editing view.
+      const seconds = (v) => Math.max(0, ...v.split(',').map((t) => parseFloat(t) * (t.trim().endsWith('ms') ? 1 : 1000) || 0));
+      let longest = 0;
+      for (const el of [live, ...live.querySelectorAll('*')]) {
+        const cs = getComputedStyle(el);
+        if (cs.transitionDuration === '0s') continue;
+        longest = Math.max(longest, seconds(cs.transitionDelay) + seconds(cs.transitionDuration));
+      }
+      playTimer = setTimeout(() => {
+        root.classList.add('no-motion');
+        overlay.style.visibility = '';
+        updateOverlay();
+      }, Math.min(longest, 8000) + 120);
+    },
+
+    /** Put the slide back the way it was when it was first opened in this session. Undoable. */
+    revert() {
+      commitEdit();
+      if (!canRevert()) return;
+      snapshot();
+      restore(history.get(file).original);
+    },
+
+    /** Slide files were renamed (reordering): carry their histories along. */
+    renamed(map) {
+      if (file) stash();
+      historyFlushed = true;
+      const moved = Object.entries(map || {}).filter(([from]) => history.has(from)).map(([from, to]) => [to, history.get(from)]);
+      for (const [from] of Object.entries(map || {})) history.delete(from);
+      for (const [to, h] of moved) history.set(to, h);
     },
   };
 

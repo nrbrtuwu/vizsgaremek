@@ -40,3 +40,50 @@ export function toSectionHtml(file, source) {
 export function toSlide(file, source) {
   return { file, html: toSectionHtml(file, source), fileAttr: escapeAttr(file) };
 }
+
+// ---- Sub-slides ---------------------------------------------------------------
+// A slide file is numbered "05-name.html". A sub-slide, a slide inside slide 5,
+// is "05.1-name.html", "05.2-name.html" ... It comes right after its slide, and
+// the deck shows it as 5.1, 5.2.
+
+const PREFIX_RE = /^(\d+)(?:\.(\d+))?[-_]?/;
+
+/** The name without its number: "05.1-results.html" -> "results.html". */
+export const stripPrefix = (file) => file.replace(PREFIX_RE, '');
+
+/** True for "05.1-name.html". */
+export const isSubSlide = (file) => !!PREFIX_RE.exec(file)?.[2];
+
+/** Order of slide files: by number, sub-slides after their slide. */
+export function compareSlideFiles(a, b) {
+  const pa = PREFIX_RE.exec(a);
+  const pb = PREFIX_RE.exec(b);
+  const main = (p) => (p ? Number(p[1]) : Infinity);
+  const sub = (p) => (p?.[2] ? Number(p[2]) : 0);
+  return main(pa) - main(pb) || sub(pa) - sub(pb) || a.localeCompare(b, 'en', { numeric: true });
+}
+
+/**
+ * Groups an ordered list of slide files (or { file } objects) into slides with
+ * their sub-slides: [{ head, subs: [] }]. A sub-slide with no slide before it
+ * counts as a slide of its own.
+ */
+export function groupSlides(list) {
+  const groups = [];
+  for (const item of list) {
+    const file = typeof item === 'string' ? item : item.file;
+    if (isSubSlide(file) && groups.length) groups.at(-1).subs.push(item);
+    else groups.push({ head: item, subs: [] });
+  }
+  return groups;
+}
+
+/** How the deck numbers each file: { "05-a.html": "5", "05.1-b.html": "5.1" }. */
+export function slideNumbers(files) {
+  const numbers = {};
+  groupSlides(files).forEach(({ head, subs }, i) => {
+    numbers[head] = String(i + 1);
+    subs.forEach((sub, k) => (numbers[sub] = `${i + 1}.${k + 1}`));
+  });
+  return numbers;
+}

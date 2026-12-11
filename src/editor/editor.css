@@ -11,6 +11,28 @@ body {
   margin: 0;
 }
 
+/* Native menus, scrollbars and pickers in the dark, and the browser's own
+   surfaces in the deck's colours. */
+html {
+  color-scheme: dark;
+  scrollbar-color: rgba(255, 255, 255, 0.28) transparent;
+  accent-color: var(--violet);
+}
+
+* {
+  scrollbar-width: thin;
+}
+
+::selection {
+  background: rgba(139, 92, 246, 0.55);
+  color: var(--white);
+}
+
+input,
+textarea {
+  caret-color: var(--violet-text);
+}
+
 body {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -29,8 +51,9 @@ body {
 /* ---- Top bar -------------------------------------------------------------- */
 
 .bar {
+  position: relative;
   display: grid;
-  grid-template-columns: 240px minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: stretch;
   height: 78px;
   border-bottom: 1px solid var(--rule);
@@ -42,9 +65,11 @@ body {
 }
 
 .bar-title {
+  min-width: 240px; /* lines up with the slide list below */
   padding: 0 20px;
   font-size: 17px;
   letter-spacing: -0.02em;
+  white-space: nowrap;
 }
 
 .bar-title strong {
@@ -56,13 +81,25 @@ body {
   color: var(--text-muted);
 }
 
+/* On a laptop screen the tools need the room more than the page name does. */
+@media (max-width: 1700px) {
+  .bar-title {
+    min-width: 0;
+    padding: 0 16px;
+  }
+
+  .bar-title span {
+    display: none;
+  }
+}
+
 /* The ribbon: named groups of tools, separated by hairlines. */
 .ribbon {
   display: flex;
   align-items: stretch;
   min-width: 0;
   overflow-x: auto;
-  scrollbar-width: thin;
+  overflow-y: hidden;
   border-left: 1px solid var(--rule);
 }
 
@@ -71,19 +108,19 @@ body {
   grid-template-rows: 1fr auto;
   justify-items: center;
   row-gap: 6px;
-  padding: 10px 14px 7px;
+  padding: 10px 10px 7px;
   border-right: 1px solid var(--rule);
 }
 
 .rtools {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
 }
 
 .rlabel {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -91,26 +128,30 @@ body {
 }
 
 .ribbon .btn {
-  padding: 0 11px;
+  padding: 0 9px;
+}
+
+.ribbon .btn-icon {
+  padding: 0;
 }
 
 .ribbon select,
 .ribbon input {
+  flex: none;
   height: 32px;
   font-family: var(--font-sans);
 }
 
-.r-font {
-  width: 150px;
+.ribbon .r-font {
+  width: 128px;
 }
 
-.r-size {
-  width: 68px;
+.ribbon .r-size {
+  width: 64px;
+  padding-right: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
-.r-transition {
-  width: 120px;
-}
 
 .ribbon :is(select, input):disabled {
   opacity: 0.4;
@@ -159,8 +200,24 @@ body {
   color: var(--violet-text);
 }
 
+/* An error hangs below the top bar, over the slide's edge, so it is seen and
+   does not push the tools aside. */
 .status.is-error {
-  color: #ff9d8a;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 16px;
+  z-index: 20;
+  max-width: min(420px, calc(100vw - 32px));
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid #ff9d8a;
+  background: #1a0d0b;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  letter-spacing: 0;
+  line-height: 1.4;
+  text-transform: none;
+  color: #ffc4b8;
 }
 
 /* ---- Buttons and fields: flat, square ------------------------------------- */
@@ -186,6 +243,21 @@ body {
   border-color: var(--white);
 }
 
+.btn:active:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+/* Square icon-only button; its name is in aria-label and the tooltip. */
+.btn-icon {
+  width: 32px;
+  padding: 0;
+}
+
+.icon {
+  display: block;
+  flex: none;
+}
+
 .btn.is-on {
   background: var(--white);
   border-color: var(--white);
@@ -202,6 +274,11 @@ body {
   border-color: var(--violet);
   color: var(--black);
   font-weight: 600;
+}
+
+.btn-primary:active:not(:disabled) {
+  background: var(--violet-text);
+  border-color: var(--white);
 }
 
 .btn-primary:hover {
@@ -282,9 +359,22 @@ input[type='range'] {
 }
 
 #current-file {
+  flex: none;
   color: var(--white);
   text-transform: none;
   letter-spacing: 0.02em;
+}
+
+/* A sentence, so it reads as one: no capitals, cut with an ellipsis. */
+#stage-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
 .pane-list {
@@ -310,23 +400,28 @@ input[type='range'] {
 }
 
 .slide-row {
+  --row-bg: #050505;
+  position: relative;
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
-  padding: 9px 8px 9px 16px;
+  min-height: 42px;
+  padding: 9px 12px 9px 13px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
   border-left: 3px solid transparent;
+  background: var(--row-bg);
   cursor: pointer;
 }
 
+/* Solid colours, so the row tools can cover the end of a long name. */
 .slide-row:hover {
-  background: rgba(255, 255, 255, 0.06);
+  --row-bg: #141414;
 }
 
 .slide-row.is-active {
+  --row-bg: #1e1e1e;
   border-left-color: var(--violet);
-  background: rgba(255, 255, 255, 0.1);
 }
 
 .slide-row.is-dragging {
@@ -342,24 +437,93 @@ input[type='range'] {
 }
 
 .slide-num {
+  align-self: start;
+  padding-top: 1px;
   font-family: var(--font-mono);
   font-size: 12px;
+  line-height: 1.3;
   color: var(--text-muted);
 }
 
+.slide-row.is-active .slide-num {
+  color: var(--white);
+}
+
+/* A sub-slide sits indented under its slide, joined to it by a thin line. */
+.slide-row.is-sub {
+  grid-template-columns: 34px minmax(0, 1fr);
+  padding-left: 25px;
+  border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+
+.slide-row.is-sub::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: 16px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.slide-row.is-sub .slide-num {
+  font-size: 11px;
+}
+
+.slide-row.is-sub .slide-title {
+  font-size: 12px;
+}
+
 .slide-name {
+  display: grid;
   min-width: 0;
-  font-family: var(--font-mono);
-  font-size: 13px;
+}
+
+.slide-title,
+.slide-detail {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+.slide-title {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.slide-detail {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-muted);
+}
+
+.slide-detail.is-file {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* On the second line, so the slide's heading stays readable. */
 .slide-tools {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
   display: flex;
   gap: 1px;
+  background: var(--row-bg);
   visibility: hidden;
+}
+
+/* A short fade where the tools meet the name. */
+.slide-tools::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 100%;
+  width: 18px;
+  background: linear-gradient(to right, transparent, var(--row-bg));
+  pointer-events: none;
 }
 
 .slide-row:hover .slide-tools,
@@ -370,8 +534,10 @@ input[type='range'] {
 
 .tool {
   appearance: none;
-  width: 22px;
-  height: 24px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 20px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 0;
@@ -381,9 +547,19 @@ input[type='range'] {
   cursor: pointer;
 }
 
-.tool:hover {
+.tool .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.tool:hover:not(:disabled) {
   border-color: var(--white);
   color: var(--white);
+}
+
+.tool:focus-visible {
+  outline: 2px solid var(--violet-text);
+  outline-offset: -1px;
 }
 
 .tool:disabled {
@@ -396,6 +572,16 @@ input[type='range'] {
   gap: 8px;
   padding: 16px;
   border-top: 1px solid var(--rule);
+}
+
+.new-slide-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+}
+
+.new-slide-actions .btn {
+  padding: 0 8px;
 }
 
 .new-slide label,
@@ -528,6 +714,10 @@ input[type='range'] {
   cursor: pointer;
 }
 
+.tab:hover {
+  color: var(--white);
+}
+
 .tab.is-active {
   color: var(--white);
   border-bottom-color: var(--violet);
@@ -552,6 +742,49 @@ input[type='range'] {
   color: var(--text-muted);
 }
 
+/* A group that folds: the title is the switch, with a chevron at the end. */
+.group-fold:not([open]) {
+  padding-bottom: 16px;
+}
+
+.group-fold > summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: -4px 0;
+  padding: 4px 0;
+  list-style: none;
+  cursor: pointer;
+}
+
+.group-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.group-fold > summary::after {
+  content: '';
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  rotate: -45deg;
+  transition: rotate 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.group-fold[open] > summary::after {
+  rotate: 45deg;
+}
+
+.group-fold > summary:hover {
+  color: var(--white);
+}
+
+.group-fold > summary:focus-visible {
+  outline: 2px solid var(--violet-text);
+  outline-offset: 2px;
+}
+
 .group h2 {
   margin: 0;
   font-size: 17px;
@@ -571,6 +804,12 @@ input[type='range'] {
   grid-auto-columns: minmax(0, 1fr);
   gap: 8px;
   align-items: end;
+}
+
+/* A row whose first field needs the room (a menu with long names). */
+.row-main {
+  grid-auto-flow: row;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
 }
 
 .field {
@@ -640,4 +879,46 @@ kbd {
   border: 1px solid var(--rule);
   font: 11px var(--font-mono);
   color: var(--white);
+}
+
+/* ---- Small laptops ------------------------------------------------------- */
+
+/* 1366 px laptops: tighter tools, narrower side panes, more room for the slide. */
+@media (max-width: 1440px) {
+  .rgroup {
+    padding-inline: 8px;
+  }
+
+  .rtools {
+    gap: 3px;
+  }
+
+  .ribbon .btn {
+    padding: 0 7px;
+  }
+
+  .ribbon .btn-icon {
+    padding: 0;
+  }
+
+  .ribbon .r-font {
+    width: 116px;
+  }
+
+  .bar-actions {
+    gap: 8px;
+    padding: 0 12px;
+  }
+
+  .panes {
+    grid-template-columns: 208px minmax(0, 1fr) 304px;
+  }
+
+  .panes.is-code {
+    grid-template-columns: 208px minmax(0, 1fr) minmax(380px, 36vw);
+  }
+
+  .stage-wrap {
+    padding: 16px;
+  }
 }

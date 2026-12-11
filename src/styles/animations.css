@@ -3,6 +3,7 @@
 
    1. Variables       timing, distance, easing
    2. Slide transitions   data-transition="rise" on a <section>
+   2b. Sub-slides         small windows on a slide that you zoom into
    3. Element presets     data-anim="fade-up" or class="anim-fade-up"
    4. Reduced motion
    5. Click to enlarge    data-zoom="grow" on an <img>
@@ -116,6 +117,139 @@
 .reveal.cut .slides section:not(.present):not([data-transition]),
 .reveal .slides section[data-transition='cut']:not(.present) {
   opacity: 0;
+}
+
+/* ----------------------------------------------------------------------------
+   2b. SUB-SLIDES: windows you zoom into
+   A sub-slide (file 05.1-name.html, shown as 5.1) is a small window on its
+   slide: a live, scaled-down copy that is always visible there. The next
+   click zooms into the window until the sub-slide fills the screen; going
+   back zooms out into the window again.
+
+   Where the window sits is a box on the slide:
+     <figure class="box sub-window" data-sub="name" style="left: ...; top: ...; width: ..."></figure>
+   (data-sub is the sub-slide's file name without number and .html). The
+   editor adds and moves these boxes. src/main.js measures them and sets
+     --place  on each sub-slide: from full size down into its window
+     --cam-N  on the stack: the camera move that makes window N fill the screen
+   -------------------------------------------------------------------------- */
+
+:root {
+  --sub-duration: 900ms;
+  --sub-ease: cubic-bezier(0.76, 0, 0.24, 1); /* slow start, slow landing: one continuous move */
+}
+
+/* The stack is only a holder: the slides in it get the full 1920x1080 stage,
+   not the slide margins (those are their own padding). */
+.reveal.reveal .slides > section.stack {
+  padding: 0;
+}
+
+/* The camera: no zoom while the slide itself is on screen. */
+.reveal.reveal .slides > section.stack.has-windows {
+  --cam: translate(0px, 0px) scale(1);
+}
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(2)) {
+  --cam: var(--cam-1);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(3)) {
+  --cam: var(--cam-2);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(4)) {
+  --cam: var(--cam-3);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(5)) {
+  --cam: var(--cam-4);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(6)) {
+  --cam: var(--cam-5);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(7)) {
+  --cam: var(--cam-6);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(8)) {
+  --cam: var(--cam-7);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(9)) {
+  --cam: var(--cam-8);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(10)) {
+  --cam: var(--cam-9);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(11)) {
+  --cam: var(--cam-10);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(12)) {
+  --cam: var(--cam-11);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:nth-child(13)) {
+  --cam: var(--cam-12);
+}
+
+/* Everything in the stack moves with the camera, so zooming reads as one
+   continuous move, also between two sub-slides. */
+.reveal.reveal .slides > section.stack.has-windows > section {
+  display: grid !important; /* reveal hides vertical slides further away */
+  visibility: visible;
+  opacity: 1;
+  transform-origin: 0 0;
+  transform: var(--cam);
+  clip-path: none;
+  transition:
+    transform var(--sub-duration) var(--sub-ease),
+    opacity calc(var(--sub-duration) * 0.6) ease,
+    background-color var(--sub-duration) var(--sub-ease),
+    box-shadow var(--sub-duration) var(--sub-ease);
+}
+
+/* A sub-slide as a window: scaled into its box, see-through, with a hairline
+   edge that is just enough to show where the window ends. The edge is 1px on
+   screen whatever the window's size (--s is its scale). */
+.reveal.reveal .slides > section.stack.has-windows > section:not(:first-child) {
+  z-index: 12;
+  transform: var(--cam) var(--place, translate(1312px, 112px) scale(0.25));
+  background-color: transparent;
+  box-shadow: 0 0 0 calc(1px / var(--s, 0.25)) rgba(255, 255, 255, 0.14);
+}
+
+/* Zoomed in: the sub-slide is a normal full slide again, the rest fades. While
+   any sub-slide fills the screen no window has an edge, so going from one
+   sub-slide to the next shows none; the edges come back when you zoom out. */
+.reveal.reveal .slides > section.stack.has-windows > section:not(:first-child).present {
+  z-index: 13;
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:not(:first-child)) > section:not(:first-child) {
+  box-shadow: 0 0 0 0 rgba(255, 255, 255, 0);
+}
+
+.reveal.reveal .slides > section.stack.has-windows:has(> section.present:not(:first-child)) > section:not(.present) {
+  opacity: 0;
+}
+
+/* The box that holds a window's place: invisible in the deck (no fill, unlike
+   other figures), a click on it zooms in. */
+.reveal .slides section .sub-window {
+  background: none;
+  aspect-ratio: 16 / 9;
+  height: auto !important;
+  margin: 0;
+  cursor: zoom-in;
+}
+
+.reveal .slides section .sub-window.is-orphan {
+  display: none;
 }
 
 /* morph: objects that are on both slides glide from their old place, size and
@@ -320,6 +454,20 @@
 
   .reveal .slides > section.morph-leaving {
     animation: none;
+  }
+
+  /* Sub-slides open from their window with a quick fade instead of a zoom.
+     The windows keep their place and size: that is layout, not motion. */
+  :root {
+    --sub-duration: 160ms;
+  }
+
+  .reveal.reveal .slides > section.stack.has-windows > section {
+    transform: var(--cam) !important;
+  }
+
+  .reveal.reveal .slides > section.stack.has-windows > section:not(:first-child) {
+    transform: var(--cam) var(--place, translate(1312px, 112px) scale(0.25)) !important;
   }
 
   .reveal .slides section,
